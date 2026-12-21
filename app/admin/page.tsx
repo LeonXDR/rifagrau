@@ -35,6 +35,7 @@ export default function Admin() {
   const [title, setTitle] = useState(""); const [prize, setPrize] = useState(""); const [description, setDescription] = useState("");
   const [price, setPrice] = useState("1"); const [currency, setCurrency] = useState("USD"); const [capacity, setCapacity] = useState("100");
   const [image, setImage] = useState<File | null>(null);
+  const [drawAt, setDrawAt] = useState("");
   const preview = useMemo(() => (image ? URL.createObjectURL(image) : ""), [image]);
 
   // formulario de método de pago
@@ -78,10 +79,10 @@ export default function Admin() {
     let image_url: string | null = null;
     if (image) { image_url = await uploadImage(image); if (!image_url) { setBusy(false); return; } }
     const n = Number(capacity);
-    const { error } = await s.from("raffles").insert({ image_url, title, prize, description, price: Number(price), currency, capacity: n, target: n, number_start: 1, number_end: n, number_digits: Math.max(1, String(n).length), status: "active" });
+    const { error } = await s.from("raffles").insert({ image_url, draw_at: drawAt ? new Date(drawAt).toISOString() : null, title, prize, description, price: Number(price), currency, capacity: n, target: n, number_start: 1, number_end: n, number_digits: Math.max(1, String(n).length), status: "active" });
     setBusy(false);
     setMessage(error ? error.message : "Rifa creada y publicada.");
-    if (!error) { setTitle(""); setPrize(""); setDescription(""); setImage(null); void load(); }
+    if (!error) { setTitle(""); setPrize(""); setDescription(""); setImage(null); setDrawAt(""); void load(); }
   }
   async function changePhoto(id: string, file?: File) {
     if (!s || !file) return; setBusy(true);
@@ -96,11 +97,13 @@ export default function Admin() {
   }
   async function deleteRaffle(r: any) {
     if (!s) return;
-    if (!confirm(`¿Quitar la rifa "${r.title}"?\n\nSi nunca tuvo compras se borra del todo. Si ya tuvo compras se archiva para conservar el historial de pagos.`)) return;
+    const sold = Number(r.sold || 0);
+    const warn = sold > 0 ? `\n\n⚠️ Esta rifa tiene ${sold} número(s) vendido(s). Se borrarán también sus compras y comprobantes de la base de datos.` : "";
+    if (!confirm(`¿Eliminar por completo la rifa "${r.title}"?${warn}\n\nEsta acción no se puede deshacer.`)) return;
     setBusy(true);
-    const { data, error } = await s.rpc("admin_delete_raffle", { p_raffle_id: r.id });
+    const { error } = await s.rpc("admin_delete_raffle", { p_raffle_id: r.id });
     setBusy(false);
-    setMessage(error ? error.message : data === "deleted" ? "Rifa eliminada." : "La rifa tenía compras: quedó archivada y ya no se muestra al público.");
+    setMessage(error ? error.message : "Rifa eliminada por completo.");
     if (!error) void load();
   }
   async function review(id: string, decision: "approved" | "rejected") {
@@ -161,6 +164,7 @@ export default function Admin() {
               <input required type="number" min="0.01" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Precio por número" className="field" />
               <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="field"><option>USD</option><option>VES</option><option>EUR</option><option>COP</option><option>MXN</option></select>
               <input required type="number" min="1" value={capacity} onChange={(e) => setCapacity(e.target.value)} placeholder="Cantidad de números" className="field sm:col-span-2" />
+              <label className="text-sm text-slate-300 sm:col-span-2">Fecha y hora del sorteo<input type="datetime-local" value={drawAt} onChange={(e) => setDrawAt(e.target.value)} className="field mt-2" /></label>
               <label className="text-sm text-slate-300 sm:col-span-2">Foto (JPG, PNG o WEBP, máx. 5 MB)
                 <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setImage(e.target.files?.[0] || null)} className="mt-2 block w-full text-sm text-slate-300 file:mr-3 file:rounded-full file:border-0 file:bg-violet-500/30 file:px-4 file:py-2 file:text-violet-100" />
               </label>

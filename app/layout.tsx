@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import MusicToggle from "@/components/MusicToggle";
+import HelpCenter from "@/components/HelpCenter";
 
 export const metadata: Metadata = {
   title: "RifasGrau | RifasGrau no es la moto, eres tú",
@@ -8,5 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="es"><body>{children}</body></html>;
+  return <html lang="es"><body>{children}<MusicToggle /><HelpCenter /></body></html>;
 }
