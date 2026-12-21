@@ -2,12 +2,15 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { CalendarDays, ChevronLeft, Clock, Flame, Gift, Share2, Ticket } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { gallery, money, timeLeft } from "@/lib/raffle";
+import { Logo } from "@/components/SiteHeader";
 
 type Raffle = {
   id: string; title: string; description: string; prize: string; price: number; currency: string;
   sold: number; capacity: number | null; target: number | null; status: string; draw_at: string | null;
-  image_url: string | null; number_digits: number; number_prefix: string;
+  image_url: string | null; image_urls?: string[] | null; number_digits: number; number_prefix: string;
 };
 type PaymentMethod = { id: string; country_name: string; name: string; currency: string; instructions: string; account_holder: string | null; account_details: Record<string, string> };
 type Purchase = { first_name: string; qty: number };
@@ -32,6 +35,7 @@ export default function RaffleDetail() {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [shot, setShot] = useState(0);
 
   async function load() {
     if (!supabase) { setLoading(false); setMessage("Faltan las variables públicas de Supabase."); return; }
@@ -107,96 +111,102 @@ export default function RaffleDetail() {
     setMessage("Comprobante enviado. Tu participación queda pendiente de revisión. No envíes otro pago.");
   }
 
-  if (loading) return <main className="app-bg grid min-h-screen place-items-center text-slate-300">Cargando…</main>;
-  if (!raffle) return <main className="app-bg grid min-h-screen place-items-center px-4 text-center text-white"><div><p className="text-xl font-black">Esta rifa no está disponible.</p><p className="mt-2 text-sm text-slate-400">{message}</p><Link href="/" className="btn btn-primary mt-5">Ver rifas</Link></div></main>;
+  if (loading) return <main className="app-bg grid min-h-screen place-items-center text-[#b9a998]">Cargando…</main>;
+  if (!raffle) return <main className="app-bg grid min-h-screen place-items-center px-4 text-center text-white"><div><p className="text-xl font-black">Esta rifa no está disponible.</p><p className="mt-2 text-sm text-[#b9a998]">{message}</p><Link href="/" className="btn btn-primary mt-5">Ver rifas</Link></div></main>;
 
-  const when = raffle.draw_at ? new Date(raffle.draw_at) : null;
+  const photos = gallery(raffle);
+  const current = photos[Math.min(shot, Math.max(photos.length - 1, 0))];
+  const soldOut = percent >= 100;
   return (
-    <main className="app-bg min-h-screen pb-32 text-white">
-      <div className="mx-auto max-w-xl px-4 pt-4">
-        <div className="flex items-center justify-between">
-          <Link href="/" className="text-sm text-violet-300">← Inicio</Link>
-          <Link href="/account" className="text-sm text-slate-300">Mis tickets</Link>
+    <main className="app-bg min-h-screen pb-32 text-[#fff3dc]">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#090504]/85 backdrop-blur">
+        <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
+          <Link href="/" className="inline-flex items-center gap-1 text-sm font-bold text-[#f6b93b]"><ChevronLeft size={18} aria-hidden /> Inicio</Link>
+          <Logo className="!text-2xl" />
+          <Link href="/account" className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1.5 text-sm font-bold"><Ticket size={16} aria-hidden /> Tickets</Link>
         </div>
-
-        <section className="glass mt-4 overflow-hidden rounded-3xl">
-          <div className="relative grid h-60 place-items-center bg-gradient-to-br from-violet-500/30 via-pink-500/20 to-orange-400/30 text-7xl">
-            {raffle.image_url ? <img src={raffle.image_url} alt={raffle.prize} className="h-full w-full object-cover" /> : "🎁"}
-            <div className="absolute inset-x-3 bottom-3 rounded-full border border-white/15 bg-black/55 px-4 py-2 text-xs font-bold backdrop-blur">
-              {live ? <span key={tick}><span className="mr-2 text-emerald-400">● EN VIVO</span>{live.first_name} compró {live.qty} boleto{Number(live.qty) === 1 ? "" : "s"}</span>
-                : <span><span className="mr-2 text-emerald-400">●</span>Venta activa</span>}
+      </header>
+      <div className="mx-auto max-w-xl px-4 pt-4">
+        <section className="panel-gold overflow-hidden rounded-[28px]">
+          <div className="poster aspect-[4/3] sm:aspect-[16/11]">
+            {current ? <img src={current} alt={raffle.prize || raffle.title} className="absolute inset-0 h-full w-full object-cover" />
+              : <div className="absolute inset-0 grid place-items-center text-[#f6b93b]/70"><Gift size={80} aria-hidden /></div>}
+            <div className="absolute inset-x-3 bottom-3 z-10 flex items-center gap-2 rounded-full border border-white/15 bg-black/65 px-4 py-2 text-xs font-bold backdrop-blur">
+              {live ? <span key={tick}><span className="live-dot mr-2" />EN VIVO · {live.first_name} compró {live.qty} boleto{Number(live.qty) === 1 ? "" : "s"}</span>
+                : <span><span className="live-dot mr-2" />Venta activa</span>}
             </div>
           </div>
+          {photos.length > 1 && <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pt-3">
+            {photos.map((u, i) => <button key={u} onClick={() => setShot(i)} aria-label={`Ver foto ${i + 1}`} className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 ${i === shot ? "border-[#f6b93b]" : "border-transparent opacity-70"}`}><img src={u} alt="" className="h-full w-full object-cover" /></button>)}
+          </div>}
           <div className="p-5">
             <div className="flex items-start justify-between gap-3">
-              <div><h1 className="text-2xl font-black leading-tight">{raffle.title}</h1>
-                <p className="mt-1 text-sm text-slate-300">🏆 {raffle.prize}</p></div>
-              <button onClick={() => void share()} aria-label="Compartir" className="btn btn-ghost px-3 py-2">↗</button>
+              <div><h1 className="font-display text-4xl leading-[.95] text-white">{raffle.title}</h1>
+                {raffle.prize && <p className="mt-2 text-sm text-[#ffe3a6]">{raffle.prize}</p>}</div>
+              <button onClick={() => void share()} aria-label="Compartir" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-white/20"><Share2 size={18} aria-hidden /></button>
             </div>
-            {raffle.description && <p className="mt-3 text-sm text-slate-400">{raffle.description}</p>}
+            {raffle.description && <p className="mt-3 text-sm text-[#b9a998]">{raffle.description}</p>}
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-black/25 p-4">
-              <div>
-                <p className="text-xs text-slate-400">Sorteo</p>
-                <p className="text-sm font-bold">{when ? when.toLocaleString("es-VE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "Por anunciar"}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-xs text-slate-400">Por número</p>
-                <p className="text-2xl font-black text-orange-300">{raffle.currency} {Number(raffle.price).toFixed(2)}</p>
-              </div>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-black/35 p-4"><p className="flex items-center gap-1.5 text-xs text-[#b9a998]"><CalendarDays size={14} aria-hidden /> Sorteo</p>
+                <p className="mt-1 text-sm font-bold">{raffle.draw_at ? new Date(raffle.draw_at).toLocaleString("es-VE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "Por anunciar"}</p>
+                <p className="mt-1 flex items-center gap-1 text-xs text-[#f6b93b]"><Clock size={12} aria-hidden /> {timeLeft(raffle.draw_at)}</p></div>
+              <div className="rounded-2xl bg-black/35 p-4 text-right"><p className="text-xs text-[#b9a998]">Por número</p><p className="font-display text-4xl leading-none text-[#f6b93b]">{money(raffle.currency, Number(raffle.price))}</p></div>
             </div>
 
-            <div className="mt-4 flex items-center justify-between text-xs font-bold">
-              <span className="badge b-ok">{percent >= 100 ? "Agotada" : "¡Venta activa!"}</span>
-              <span className="text-slate-300">{percent}% vendido</span>
+            <div className="mt-5 flex items-center justify-between text-xs font-bold">
+              <span className={`badge ${soldOut ? "b-off" : "b-gold"}`}>{soldOut ? "Agotada" : "¡Venta activa!"}</span>
+              <span>VENDIDO <span className="text-[#f6b93b]">{percent}%</span></span>
             </div>
-            <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/10"><div className="progress-fill h-full rounded-full" style={{ width: `${percent}%` }} /></div>
-            <p className="mt-3 text-xs text-slate-500">EVENTO #RG-{raffle.id.slice(0, 8).toUpperCase()}</p>
+            <div className="progress-track mt-2"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>
+            <p className="mt-3 text-xs text-[#8d7f72]">EVENTO #RG-{raffle.id.slice(0, 8).toUpperCase()}</p>
           </div>
         </section>
 
-        {!orderId && <section id="reservar" className="mt-5">
-          <h2 className="text-lg font-black">Elige tu paquete</h2>
+        {!orderId && <section id="reservar" className="mt-6">
+          <h2 className="font-display text-3xl">Elige tu paquete</h2>
           <div className="mt-3 grid grid-cols-4 gap-2">
             {PACKS.map((n) => <button key={n} onClick={() => pickRandom(n)} disabled={!available.length}
-              className={`relative rounded-2xl border p-3 text-center transition ${chosen.length === n ? "border-orange-300 bg-orange-400/15" : "border-white/10 bg-white/5"} ${n === 5 ? "border-pink-400/60" : ""}`}>
-              {n === 5 && <span className="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gradient-to-r from-pink-500 to-orange-400 px-2 text-[10px] font-black text-white">🔥 POPULAR</span>}
-              <span className="block text-2xl font-black">{n}</span>
-              <span className="block text-[11px] text-slate-400">{raffle.currency} {(n * Number(raffle.price)).toFixed(2)}</span>
+              className={`pack ${chosen.length === n ? "pack-on" : ""} ${n === 5 ? "pack-hot" : ""}`}>
+              {n === 5 && <span className="absolute -top-2.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-[#ff5a1f] to-[#ff8a00] px-2.5 py-0.5 text-[10px] font-black text-white"><Flame size={11} aria-hidden /> POPULAR</span>}
+              <span className="font-display block text-4xl leading-none">{n}</span>
+              <span className="block text-[11px] font-bold opacity-80">{n === 1 ? "BOLETO" : "BOLETOS"}</span>
+              <span className={`mt-1 block text-[11px] font-bold ${chosen.length === n ? "" : "text-[#f6b93b]"}`}>{money(raffle.currency, n * Number(raffle.price))}</span>
             </button>)}
           </div>
-          <p className="mt-2 text-xs text-slate-400">Los paquetes eligen números al azar. O escoge los tuyos abajo (máx. 20).</p>
+          <p className="mt-2 text-xs text-[#b9a998]">Los paquetes eligen números al azar. O escoge los tuyos abajo (máx. 20).</p>
 
           <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-6">
             {available.map((n) => <button key={n} onClick={() => setChosen((o) => o.includes(n) ? o.filter((x) => x !== n) : o.length >= 20 ? o : [...o, n])}
-              className={`rounded-xl border py-2 text-sm font-bold ${chosen.includes(n) ? "border-orange-300 bg-orange-400 text-slate-950" : "border-white/10 bg-white/5"}`}>{fmt(n)}</button>)}
+              aria-pressed={chosen.includes(n)}
+              className={`rounded-xl border py-2 text-sm font-bold transition ${chosen.includes(n) ? "border-transparent bg-gradient-to-b from-[#ffa31a] to-[#ff7a00] text-[#1a0c03]" : "border-white/10 bg-white/5 hover:border-[#f6b93b]/60"}`}>{fmt(n)}</button>)}
           </div>
-          {!available.length && <p className="mt-3 rounded-2xl bg-white/5 p-4 text-sm text-slate-300">No hay números disponibles por ahora.</p>}
+          {!available.length && <p className="mt-3 rounded-2xl bg-white/5 p-4 text-sm text-[#d9c9b6]">No hay números disponibles por ahora.</p>}
         </section>}
 
-        {orderId && <section className="glass mt-5 rounded-3xl p-5">
+        {orderId && <section className="panel-gold mt-6 rounded-3xl p-5">
           {!done && <>
-            <p className="rounded-2xl border border-amber-300/20 bg-amber-300/10 p-3 text-sm text-amber-100">Reserva creada. Expira según el tiempo configurado. El pago todavía no está confirmado.</p>
+            <p className="rounded-2xl border border-amber-300/25 bg-amber-300/10 p-3 text-sm text-amber-100">Reserva creada. Expira según el tiempo configurado. El pago todavía no está confirmado.</p>
             <label className="mt-4 block text-sm font-bold">Método de pago
               <select value={methodId} onChange={(e) => setMethodId(e.target.value)} className="field mt-2">{methods.map((m) => <option key={m.id} value={m.id}>{m.country_name} · {m.name}</option>)}</select></label>
-            {!methods.length && <p className="mt-2 text-sm text-slate-400">Todavía no hay métodos de pago activos para {raffle.currency}.</p>}
-            {method && <div className="mt-3 rounded-2xl bg-black/25 p-4 text-sm text-slate-300"><b>{method.account_holder}</b><p className="mt-1">{method.instructions}</p>
-              <div className="mt-2 space-y-1 text-xs">{Object.entries(method.account_details || {}).map(([k, v]) => <p key={k}><span className="text-slate-500">{k}:</span> <b className="text-slate-100">{v}</b></p>)}</div></div>}
-            <p className="mt-3 text-sm">Total a pagar: <b className="text-orange-300">{raffle.currency} {total ? total.toFixed(2) : "—"}</b></p>
+            {!methods.length && <p className="mt-2 text-sm text-[#b9a998]">Todavía no hay métodos de pago activos para {raffle.currency}.</p>}
+            {method && <div className="mt-3 rounded-2xl bg-black/35 p-4 text-sm text-[#d9c9b6]"><b>{method.account_holder}</b><p className="mt-1">{method.instructions}</p>
+              <div className="mt-2 space-y-1 text-xs">{Object.entries(method.account_details || {}).map(([k, v]) => <p key={k}><span className="text-[#8d7f72]">{k}:</span> <b className="text-white">{v}</b></p>)}</div></div>}
+            <p className="mt-3 text-sm">Total a pagar: <b className="text-[#f6b93b]">{total ? money(raffle.currency, total) : "—"}</b></p>
             <label className="mt-4 block text-sm font-bold">Referencia de pago (opcional)<input value={reference} onChange={(e) => setReference(e.target.value)} className="field mt-2" /></label>
-            <label className="mt-4 block text-sm font-bold">Foto del comprobante<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setProof(e.target.files?.[0] || null)} className="mt-2 block w-full text-sm text-slate-300 file:mr-3 file:rounded-full file:border-0 file:bg-violet-500/30 file:px-4 file:py-2 file:text-violet-100" /></label>
+            <label className="mt-4 block text-sm font-bold">Foto del comprobante<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setProof(e.target.files?.[0] || null)} className="mt-2 block w-full text-sm text-[#d9c9b6]" /></label>
             <button disabled={busy} onClick={() => void sendProof()} className="btn btn-primary mt-5 w-full py-3">{busy ? "Enviando…" : "Enviar comprobante"}</button>
           </>}
           {done && <div className="text-center"><p className="text-4xl">✅</p><p className="mt-2 font-black">¡Comprobante enviado!</p><Link href="/account" className="btn btn-ghost mt-4">Ver mis tickets</Link></div>}
         </section>}
 
-        {message && <p className="glass mt-4 rounded-2xl p-3 text-sm text-slate-200">{message}</p>}
+        {message && <p className="glass mt-4 rounded-2xl p-3 text-sm">{message}</p>}
       </div>
 
-      {!orderId && <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#080D18]/95 px-4 py-3 backdrop-blur">
+      {!orderId && <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#f6b93b]/25 bg-[#0d0604]/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-xl items-center gap-3">
-          <div className="flex-1 text-sm"><b>{chosen.length}</b> número{chosen.length === 1 ? "" : "s"}<br /><span className="font-black text-orange-300">{raffle.currency} {total.toFixed(2)}</span></div>
-          <button disabled={busy || percent >= 100} onClick={() => void reserve()} className="btn btn-primary px-6 py-3">{busy ? "Procesando…" : user ? "Reservar" : "Inicia sesión"}</button>
+          <div className="flex-1"><p className="text-xs font-bold text-[#b9a998]">{chosen.length} {chosen.length === 1 ? "NÚMERO" : "NÚMEROS"}</p><p className="font-display text-3xl leading-none text-[#f6b93b]">{money(raffle.currency, total)}</p></div>
+          <button disabled={busy || soldOut} onClick={() => void reserve()} className="btn btn-primary px-7 py-3.5 text-base">{busy ? "Procesando…" : user ? (chosen.length ? `Reservar ${chosen.length}` : "Reservar") : "Inicia sesión"}</button>
         </div>
       </div>}
     </main>

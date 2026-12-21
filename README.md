@@ -31,3 +31,6 @@ Este proyecto ya incluye la actualización Android: login/registro (`/login`), m
 Orden en Supabase > SQL Editor: 1) `supabase/schema.sql` (solo una vez), 2) `supabase/migration-rifasgrau-v2.sql` (solo una vez).
 Admin: registra tu cuenta en `/login` y ejecuta `insert into public.user_roles(user_id, role) select id,'admin' from auth.users where email='TU_CORREO';`
 Vercel: define `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (publishable key) y redespliega.
+
+## Actualización v7 (rediseño + fotos)
+Nuevo diseño negro y dorado, varias fotos por rifa, edición de rifas y sección de ganadores. Ejecuta `supabase/migration-rifasgrau-v7-fotos.sql` UNA vez en Supabase > SQL Editor (agrega `image_urls`, `winner_name`, `winner_number`). Las fotos usan el bucket público `raffle-images` que ya existe (migración v3). Sin la v7 el sitio funciona igual, pero solo guarda la foto de portada.

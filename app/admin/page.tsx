@@ -1,7 +1,11 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { ArrowLeft, CreditCard, Music2, Pencil, Receipt, Ticket } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import ImagePicker, { type PickerItem } from "@/components/ImagePicker";
+import { gallery, removeImages, uploadImages } from "@/lib/raffle";
+import { Logo } from "@/components/SiteHeader";
 
 type Tab = "rifas" | "pagos" | "metodos" | "musica";
 const emptyMethod = { country_name: "", country_code: "", name: "", currency: "USD", account_holder: "", instructions: "", details: "", is_active: false };
@@ -34,10 +38,12 @@ export default function Admin() {
   // formulario de rifa
   const [title, setTitle] = useState(""); const [prize, setPrize] = useState(""); const [description, setDescription] = useState("");
   const [price, setPrice] = useState("1"); const [currency, setCurrency] = useState("USD"); const [capacity, setCapacity] = useState("100");
-  const [image, setImage] = useState<File | null>(null);
+  const [items, setItems] = useState<PickerItem[]>([]);
+  const [editing, setEditing] = useState<any | null>(null);
+  const [eForm, setEForm] = useState({ title: "", prize: "", description: "", price: "1", currency: "USD", capacity: "100", drawAt: "" });
+  const [eItems, setEItems] = useState<PickerItem[]>([]);
   const [drawAt, setDrawAt] = useState("");
   const [music, setMusic] = useState<{ url: string; name: string; mode: string }>({ url: "", name: "", mode: "default" });
-  const preview = useMemo(() => (image ? URL.createObjectURL(image) : ""), [image]);
 
   // formulario de método de pago
   const [m, setM] = useState({ ...emptyMethod });
@@ -69,30 +75,64 @@ export default function Admin() {
   }
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function uploadImage(file: File): Promise<string | null> {
-    if (!s) return null;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) { setMessage("Usa una imagen JPG, PNG o WEBP de máximo 5 MB."); return null; }
-    const path = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error } = await s.storage.from("raffle-images").upload(path, file, { contentType: file.type, upsert: false });
-    if (error) { setMessage(error.message); return null; }
-    return s.storage.from("raffle-images").getPublicUrl(path).data.publicUrl;
+  // Guarda cambios en la rifa; si aún no ejecutaste la migración v7 (columna image_urls), guarda solo la foto de portada.
+  async function updateRaffleRow(id: string, patch: Record<string, any>) {
+    if (!s) return { error: { message: "Sin conexión" } as any, legacy: false };
+    let { error } = await s.from("raffles").update(patch).eq("id", id);
+    if (error && /image_urls/.test(error.message)) {
+      const { image_urls, ...rest } = patch;
+      ({ error } = await s.from("raffles").update(rest).eq("id", id));
+      return { error, legacy: !error };
+    }
+    return { error, legacy: false };
   }
 
   async function createRaffle(e: React.FormEvent) {
     e.preventDefault(); if (!s) return; setBusy(true); setMessage("");
-    let image_url: string | null = null;
-    if (image) { image_url = await uploadImage(image); if (!image_url) { setBusy(false); return; } }
+    let urls: string[] = [];
+    if (items.length) {
+      const up = await uploadImages(s, items.map((i) => i.file!).filter(Boolean));
+      if (up.error) { setBusy(false); setMessage(up.error); return; }
+      urls = up.urls;
+    }
     const n = Number(capacity);
-    const { error } = await s.from("raffles").insert({ image_url, draw_at: drawAt ? new Date(drawAt).toISOString() : null, title, prize, description, price: Number(price), currency, capacity: n, target: n, number_start: 1, number_end: n, number_digits: Math.max(1, String(n).length), status: "active" });
+    const row: Record<string, any> = { image_url: urls[0] || null, image_urls: urls, draw_at: drawAt ? new Date(drawAt).toISOString() : null, title, prize, description, price: Number(price), currency, capacity: n, target: n, number_start: 1, number_end: n, number_digits: Math.max(1, String(n).length), status: "active" };
+    let { error } = await s.from("raffles").insert(row);
+    let legacy = false;
+    if (error && /image_urls/.test(error.message)) { delete row.image_urls; ({ error } = await s.from("raffles").insert(row)); legacy = !error; }
     setBusy(false);
-    setMessage(error ? error.message : "Rifa creada y publicada.");
-    if (!error) { setTitle(""); setPrize(""); setDescription(""); setImage(null); setDrawAt(""); void load(); }
+    if (error) { if (urls.length) await removeImages(s, urls); setMessage(error.message); return; }
+    setMessage(legacy && urls.length > 1 ? "Rifa publicada con la foto de portada. Para guardar varias fotos ejecuta la migración v7 en Supabase." : "Rifa creada y publicada.");
+    setTitle(""); setPrize(""); setDescription(""); setItems([]); setDrawAt(""); void load();
   }
-  async function changePhoto(id: string, file?: File) {
-    if (!s || !file) return; setBusy(true);
-    const url = await uploadImage(file);
-    if (url) { const { error } = await s.from("raffles").update({ image_url: url }).eq("id", id); setMessage(error ? error.message : "Foto actualizada."); if (!error) void load(); }
+
+  function startEdit(r: any) {
+    const d = r.draw_at ? new Date(r.draw_at) : null;
+    setEditing(r);
+    setEForm({ title: r.title, prize: r.prize || "", description: r.description || "", price: String(r.price), currency: (r.currency || "USD").trim(), capacity: String(r.capacity ?? r.target ?? ""), drawAt: d ? new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "" });
+    setEItems(gallery(r).map((url) => ({ key: url, url })));
+    setTimeout(() => document.getElementById("editar-rifa")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault(); if (!s || !editing) return;
+    const r = editing; const cap = Number(eForm.capacity);
+    if (r.capacity && cap < Number(r.capacity) && Number(r.sold) > 0) { setMessage("Esta rifa ya tiene ventas: la cantidad de números solo se puede aumentar."); return; }
+    if (cap < Number(r.sold || 0)) { setMessage("La cantidad no puede ser menor que los números ya vendidos."); return; }
+    setBusy(true); setMessage("");
+    const fresh = eItems.filter((i) => i.file);
+    const up = fresh.length ? await uploadImages(s, fresh.map((i) => i.file!)) : { urls: [] as string[] };
+    if (up.error) { setBusy(false); setMessage(up.error); return; }
+    let k = 0; const finalUrls = eItems.map((i) => (i.file ? up.urls[k++] : i.url));
+    const removed = gallery(r).filter((u) => !finalUrls.includes(u));
+    const patch: Record<string, any> = { title: eForm.title, prize: eForm.prize, description: eForm.description, price: Number(eForm.price), draw_at: eForm.drawAt ? new Date(eForm.drawAt).toISOString() : null, image_url: finalUrls[0] || null, image_urls: finalUrls };
+    if (Number(r.sold || 0) === 0) patch.currency = eForm.currency;
+    if (cap && cap !== Number(r.capacity)) Object.assign(patch, { capacity: cap, target: cap, number_end: Number(r.number_start ?? 1) + cap - 1, number_digits: Math.max(Number(r.number_digits || 1), String(cap).length) });
+    const res = await updateRaffleRow(r.id, patch);
     setBusy(false);
+    if (res.error) { if (up.urls.length) await removeImages(s, up.urls); setMessage(res.error.message); return; }
+    if (removed.length) await removeImages(s, removed);
+    setMessage(res.legacy && finalUrls.length > 1 ? "Cambios guardados con la foto de portada. Para varias fotos ejecuta la migración v7 en Supabase." : "Rifa actualizada.");
+    setEditing(null); setEItems([]); void load();
   }
   async function setRaffleStatus(id: string, status: string) {
     if (!s) return; setBusy(true);
@@ -170,52 +210,60 @@ export default function Admin() {
     <main className="app-bg min-h-screen px-4 py-8 text-white">
       <div className="mx-auto max-w-5xl">
         <div className="flex items-center justify-between">
-          <Link href="/" className="text-sm text-violet-300">← Ver sitio</Link>
-          <span className="text-sm font-black tracking-tight">RIFAS<span className="text-orange-400">GRAU</span></span>
+          <Link href="/" className="inline-flex items-center gap-1 text-sm font-bold text-[#f6b93b]"><ArrowLeft size={16} aria-hidden /> Ver sitio</Link>
+          <Logo className="!text-2xl" />
         </div>
-        <h1 className="mt-5 text-3xl font-black">Administración</h1>
+        <h1 className="font-display mt-5 text-5xl">Administración</h1>
         {message && <p className="glass mt-4 rounded-2xl p-3 text-sm">{message}</p>}
 
         {allowed && <>
           <div className="mt-6 flex flex-wrap gap-2">
-            <button onClick={() => setTab("rifas")} className={`tab ${tab === "rifas" ? "tab-on" : ""}`}>🎟️ Rifas ({raffles.length})</button>
-            <button onClick={() => setTab("pagos")} className={`tab ${tab === "pagos" ? "tab-on" : ""}`}>🧾 Comprobantes{pendingCount ? ` (${pendingCount})` : ""}</button>
-            <button onClick={() => setTab("metodos")} className={`tab ${tab === "metodos" ? "tab-on" : ""}`}>💳 Métodos de pago ({methods.length})</button>
-            <button onClick={() => setTab("musica")} className={`tab ${tab === "musica" ? "tab-on" : ""}`}>🎵 Música</button>
+            <button onClick={() => setTab("rifas")} className={`tab ${tab === "rifas" ? "tab-on" : ""}`}><Ticket size={16} aria-hidden /> Rifas ({raffles.length})</button>
+            <button onClick={() => setTab("pagos")} className={`tab ${tab === "pagos" ? "tab-on" : ""}`}><Receipt size={16} aria-hidden /> Comprobantes{pendingCount ? ` (${pendingCount})` : ""}</button>
+            <button onClick={() => setTab("metodos")} className={`tab ${tab === "metodos" ? "tab-on" : ""}`}><CreditCard size={16} aria-hidden /> Métodos de pago ({methods.length})</button>
+            <button onClick={() => setTab("musica")} className={`tab ${tab === "musica" ? "tab-on" : ""}`}><Music2 size={16} aria-hidden /> Música</button>
           </div>
 
           {tab === "rifas" && <>
-            <form onSubmit={createRaffle} className="glass mt-6 grid gap-3 rounded-3xl p-5 sm:grid-cols-2">
-              <h2 className="text-lg font-black sm:col-span-2">Nueva rifa</h2>
+            <form onSubmit={createRaffle} className="panel-gold mt-6 grid gap-3 rounded-3xl p-5 sm:grid-cols-2">
+              <h2 className="font-display text-3xl sm:col-span-2">Nueva rifa</h2>
               <input required placeholder="Nombre de la rifa" value={title} onChange={(e) => setTitle(e.target.value)} className="field" />
               <input required placeholder="Premio" value={prize} onChange={(e) => setPrize(e.target.value)} className="field" />
-              <input placeholder="Descripción" value={description} onChange={(e) => setDescription(e.target.value)} className="field sm:col-span-2" />
+              <textarea rows={2} placeholder="Descripción" value={description} onChange={(e) => setDescription(e.target.value)} className="field sm:col-span-2" />
               <input required type="number" min="0.01" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Precio por número" className="field" />
               <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="field"><option>USD</option><option>VES</option><option>EUR</option><option>COP</option><option>MXN</option></select>
               <input required type="number" min="1" value={capacity} onChange={(e) => setCapacity(e.target.value)} placeholder="Cantidad de números" className="field sm:col-span-2" />
-              <label className="text-sm text-slate-300 sm:col-span-2">Fecha y hora del sorteo<input type="datetime-local" value={drawAt} onChange={(e) => setDrawAt(e.target.value)} className="field mt-2" /></label>
-              <label className="text-sm text-slate-300 sm:col-span-2">Foto (JPG, PNG o WEBP, máx. 5 MB)
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setImage(e.target.files?.[0] || null)} className="mt-2 block w-full text-sm text-slate-300 file:mr-3 file:rounded-full file:border-0 file:bg-violet-500/30 file:px-4 file:py-2 file:text-violet-100" />
-              </label>
-              {preview && <img src={preview} alt="Vista previa" className="h-44 w-full rounded-2xl object-cover sm:col-span-2" />}
+              <label className="text-sm text-[#d9c9b6] sm:col-span-2">Fecha y hora del sorteo<input type="datetime-local" value={drawAt} onChange={(e) => setDrawAt(e.target.value)} className="field mt-2" /></label>
+              <div className="sm:col-span-2"><p className="mb-2 text-sm font-bold">Imagen de la rifa</p><ImagePicker items={items} onChange={setItems} onError={(m) => setMessage(m)} /></div>
               <button disabled={busy} className="btn btn-primary sm:col-span-2">{busy ? "Procesando…" : "Publicar rifa"}</button>
             </form>
+
+            {editing && <form id="editar-rifa" onSubmit={saveEdit} className="panel-gold mt-6 grid scroll-mt-4 gap-3 rounded-3xl p-5 sm:grid-cols-2">
+              <h2 className="font-display text-3xl sm:col-span-2">Editar rifa</h2>
+              <input required placeholder="Nombre de la rifa" value={eForm.title} onChange={(e) => setEForm({ ...eForm, title: e.target.value })} className="field" />
+              <input required placeholder="Premio" value={eForm.prize} onChange={(e) => setEForm({ ...eForm, prize: e.target.value })} className="field" />
+              <textarea rows={2} placeholder="Descripción" value={eForm.description} onChange={(e) => setEForm({ ...eForm, description: e.target.value })} className="field sm:col-span-2" />
+              <input required type="number" min="0.01" step="0.01" value={eForm.price} onChange={(e) => setEForm({ ...eForm, price: e.target.value })} placeholder="Precio por número" className="field" />
+              <select value={eForm.currency} disabled={Number(editing.sold || 0) > 0} onChange={(e) => setEForm({ ...eForm, currency: e.target.value })} className="field"><option>USD</option><option>VES</option><option>EUR</option><option>COP</option><option>MXN</option></select>
+              <label className="text-sm text-[#d9c9b6] sm:col-span-2">Cantidad de números{Number(editing.sold || 0) > 0 ? ` (ya hay ${editing.sold} vendidos: solo se puede aumentar)` : ""}<input required type="number" min={Math.max(1, Number(editing.sold || 0))} value={eForm.capacity} onChange={(e) => setEForm({ ...eForm, capacity: e.target.value })} className="field mt-2" /></label>
+              <label className="text-sm text-[#d9c9b6] sm:col-span-2">Fecha y hora del sorteo<input type="datetime-local" value={eForm.drawAt} onChange={(e) => setEForm({ ...eForm, drawAt: e.target.value })} className="field mt-2" /></label>
+              <div className="sm:col-span-2"><p className="mb-2 text-sm font-bold">Fotos (la primera es la portada)</p><ImagePicker items={eItems} onChange={setEItems} onError={(m) => setMessage(m)} /></div>
+              <div className="flex gap-2 sm:col-span-2"><button disabled={busy} className="btn btn-primary flex-1">{busy ? "Guardando…" : "Guardar cambios"}</button><button type="button" onClick={() => { eItems.forEach((i) => i.file && URL.revokeObjectURL(i.url)); setEditing(null); setEItems([]); }} className="btn btn-ghost">Cancelar</button></div>
+            </form>}
 
             <div className="mt-6 grid gap-3">
               {raffles.map((r) => (
                 <div key={r.id} className="glass flex flex-wrap items-center gap-4 rounded-2xl p-4">
-                  <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-violet-500/30 to-orange-400/30 text-2xl">
-                    {r.image_url ? <img src={r.image_url} alt={r.title} className="h-full w-full object-cover" /> : "🎁"}
+                  <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#f6b93b]/10 text-2xl">
+                    {gallery(r)[0] ? <img src={gallery(r)[0]} alt={r.title} className="h-full w-full object-cover" /> : "🎁"}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-black">{r.title}</p>
-                    <p className="text-xs text-slate-400">{r.currency} {Number(r.price).toFixed(2)} · {r.sold} vendidos de {r.capacity ?? "∞"}</p>
+                    <p className="text-xs text-[#b9a998]">{r.currency} {Number(r.price).toFixed(2)} · {r.sold} vendidos de {r.capacity ?? "∞"}{gallery(r).length > 1 ? ` · ${gallery(r).length} fotos` : ""}</p>
                     <span className={statusBadge(r.status)}>{statusText[r.status] || r.status}</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <label className="btn btn-ghost cursor-pointer px-3 py-2 text-xs">{r.image_url ? "Cambiar foto" : "Agregar foto"}
-                      <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => void changePhoto(r.id, e.target.files?.[0])} />
-                    </label>
+                    <button disabled={busy} onClick={() => startEdit(r)} className="btn btn-ghost px-3 py-2 text-xs"><Pencil size={14} aria-hidden /> Editar</button>
                     {r.status === "active"
                       ? <button disabled={busy} onClick={() => void setRaffleStatus(r.id, "paused")} className="btn btn-ghost px-3 py-2 text-xs">Pausar</button>
                       : <button disabled={busy} onClick={() => void setRaffleStatus(r.id, "active")} className="btn btn-ok px-3 py-2 text-xs">Activar</button>}
@@ -223,7 +271,7 @@ export default function Admin() {
                   </div>
                 </div>
               ))}
-              {!raffles.length && <p className="text-sm text-slate-400">Aún no hay rifas. Crea la primera arriba.</p>}
+              {!raffles.length && <p className="text-sm text-[#b9a998]">Aún no hay rifas. Crea la primera arriba.</p>}
             </div>
           </>}
 
@@ -238,9 +286,9 @@ export default function Admin() {
                   {proofUrls[o.id] && <a href={proofUrls[o.id]} target="_blank" rel="noopener noreferrer"><img src={proofUrls[o.id]} alt="Comprobante" className="h-52 w-full bg-black/30 object-contain" /></a>}
                   <div className="p-4">
                     <div className="flex items-center justify-between gap-2"><b className="truncate">{o.raffles?.title || "Rifa"}</b><span className={statusBadge(o.status)}>{statusText[o.status] || o.status}</span></div>
-                    <p className="mt-1 text-sm text-slate-300">{o.currency} {Number(o.subtotal).toFixed(2)}{o.payment_reference ? ` · Ref: ${o.payment_reference}` : ""}</p>
-                    <p className="mt-1 break-all text-xs text-slate-500">Orden {o.id}</p>
-                    {!!o.raffle_numbers?.length && <div className="mt-2 flex flex-wrap gap-1">{o.raffle_numbers.map((n: any) => <span key={n.number_value} className="rounded-lg bg-violet-500/20 px-2 py-1 text-xs">{n.number_value}</span>)}</div>}
+                    <p className="mt-1 text-sm text-[#d9c9b6]">{o.currency} {Number(o.subtotal).toFixed(2)}{o.payment_reference ? ` · Ref: ${o.payment_reference}` : ""}</p>
+                    <p className="mt-1 break-all text-xs text-[#8d7f72]">Orden {o.id}</p>
+                    {!!o.raffle_numbers?.length && <div className="mt-2 flex flex-wrap gap-1">{o.raffle_numbers.map((n: any) => <span key={n.number_value} className="rounded-lg bg-[#f6b93b]/20 px-2 py-1 text-xs">{n.number_value}</span>)}</div>}
                     {o.status === "pending" && <div className="mt-4 flex gap-2">
                       <button disabled={busy} onClick={() => void review(o.id, "approved")} className="btn btn-ok flex-1">Aprobar</button>
                       <button disabled={busy} onClick={() => void review(o.id, "rejected")} className="btn btn-bad flex-1">Rechazar</button>
@@ -248,22 +296,22 @@ export default function Admin() {
                   </div>
                 </article>
               ))}
-              {!shownOrders.length && <p className="text-sm text-slate-400">No hay comprobantes {filter === "pending" ? "pendientes" : "todavía"}.</p>}
+              {!shownOrders.length && <p className="text-sm text-[#b9a998]">No hay comprobantes {filter === "pending" ? "pendientes" : "todavía"}.</p>}
             </div>
           </>}
 
           {tab === "musica" && <section className="glass mt-6 rounded-3xl p-5">
             <h2 className="text-lg font-black">Música de fondo</h2>
-            <p className="mt-1 text-sm text-slate-400">Estado actual: <b className="text-white">{music.mode === "custom" ? `Tu archivo (${music.name || "audio"})` : music.mode === "off" ? "Desactivada para todos" : "Melodía por defecto"}</b></p>
+            <p className="mt-1 text-sm text-[#b9a998]">Estado actual: <b className="text-white">{music.mode === "custom" ? `Tu archivo (${music.name || "audio"})` : music.mode === "off" ? "Desactivada para todos" : "Melodía por defecto"}</b></p>
             {music.mode === "custom" && music.url && <audio controls loop src={music.url} className="mt-4 w-full" />}
             <label className="mt-5 block text-sm font-bold text-slate-200">Subir una canción nueva (MP3, OGG, WAV o M4A, máx. 15 MB)
-              <input type="file" accept="audio/*" disabled={busy} onChange={(e) => void uploadMusic(e.target.files?.[0])} className="mt-2 block w-full text-sm text-slate-300 file:mr-3 file:rounded-full file:border-0 file:bg-violet-500/30 file:px-4 file:py-2 file:text-violet-100" />
+              <input type="file" accept="audio/*" disabled={busy} onChange={(e) => void uploadMusic(e.target.files?.[0])} className="mt-2 block w-full text-sm text-[#d9c9b6] " />
             </label>
             <div className="mt-5 flex flex-wrap gap-2">
               <button disabled={busy} onClick={() => void setMusicMode("default")} className="btn btn-ghost">Usar melodía por defecto</button>
               <button disabled={busy} onClick={() => void setMusicMode("off")} className="btn btn-bad">Quitar música para todos</button>
             </div>
-            <p className="mt-4 text-xs text-slate-500">Sube solo música que tengas derecho a usar (propia, con licencia o libre de derechos). Los visitantes siempre tienen el botón de silenciar.</p>
+            <p className="mt-4 text-xs text-[#8d7f72]">Sube solo música que tengas derecho a usar (propia, con licencia o libre de derechos). Los visitantes siempre tienen el botón de silenciar.</p>
           </section>}
 
           {tab === "metodos" && <>
@@ -278,7 +326,7 @@ export default function Admin() {
               <textarea rows={4} placeholder={"Datos de pago, una línea por dato:\nBanco: Banesco\nTeléfono: 0414-0000000\nCédula: V-12345678"} value={m.details} onChange={(e) => setM({ ...m, details: e.target.value })} className="field sm:col-span-2" />
               <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={m.is_active} onChange={(e) => setM({ ...m, is_active: e.target.checked })} /> Activo (visible para los clientes)</label>
               <div className="flex gap-2 sm:col-span-2">
-                <button disabled={busy} className="btn btn-violet flex-1">{editingId ? "Guardar cambios" : "Agregar método"}</button>
+                <button disabled={busy} className="btn btn-gold flex-1">{editingId ? "Guardar cambios" : "Agregar método"}</button>
                 {editingId && <button type="button" onClick={() => { setEditingId(null); setM({ ...emptyMethod }); }} className="btn btn-ghost">Cancelar</button>}
               </div>
             </form>
@@ -286,8 +334,8 @@ export default function Admin() {
               {methods.map((x) => (
                 <div key={x.id} className="glass rounded-2xl p-4">
                   <div className="flex items-center justify-between gap-2"><b>{x.name}</b><span className={x.is_active ? "badge b-ok" : "badge b-off"}>{x.is_active ? "Activo" : "Inactivo"}</span></div>
-                  <p className="text-xs text-slate-400">{x.country_name} · {x.currency}{x.account_holder ? ` · ${x.account_holder}` : ""}</p>
-                  {x.account_details && <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-300">{objectToDetails(x.account_details)}</pre>}
+                  <p className="text-xs text-[#b9a998]">{x.country_name} · {x.currency}{x.account_holder ? ` · ${x.account_holder}` : ""}</p>
+                  {x.account_details && <pre className="mt-2 whitespace-pre-wrap text-xs text-[#d9c9b6]">{objectToDetails(x.account_details)}</pre>}
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button onClick={() => void toggleMethod(x)} className="btn btn-ghost px-3 py-2 text-xs">{x.is_active ? "Desactivar" : "Activar"}</button>
                     <button onClick={() => editMethod(x)} className="btn btn-ghost px-3 py-2 text-xs">Editar</button>
@@ -295,7 +343,7 @@ export default function Admin() {
                   </div>
                 </div>
               ))}
-              {!methods.length && <p className="text-sm text-slate-400">Aún no hay métodos de pago.</p>}
+              {!methods.length && <p className="text-sm text-[#b9a998]">Aún no hay métodos de pago.</p>}
             </div>
           </>}
         </>}

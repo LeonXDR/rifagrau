@@ -20,13 +20,13 @@ export default function LoginPage(){
   }
   setBusy(false);
  }
- return <main className="app-bg grid min-h-screen place-items-center px-4 text-white"><form onSubmit={submit} className="w-full max-w-md rounded-2xl border border-white/10 glass p-7">
- <Link href="/" className="text-sm text-orange-300">← Volver a RifasGrau</Link><h1 className="mt-5 text-3xl font-black">{mode==="in"?"Iniciar sesión":"Crear cuenta"}</h1><p className="mt-2 text-sm text-slate-400">Accede para reservar números y consultar tus comprobantes.</p>
- <div className="mt-6 flex rounded-xl bg-black/20 p-1"><button type="button" onClick={()=>setMode("in")} className={`flex-1 rounded-lg py-2 text-sm ${mode==="in"?"bg-orange-400 font-bold text-slate-950":""}`}>Entrar</button><button type="button" onClick={()=>setMode("up")} className={`flex-1 rounded-lg py-2 text-sm ${mode==="up"?"bg-orange-400 font-bold text-slate-950":""}`}>Registrarme</button></div>
- {mode==="up"&&<label className="mt-4 block text-sm">Nombre<input required value={name} onChange={e=>setName(e.target.value)} className="mt-2 w-full rounded-lg border border-white/15 bg-black/20 p-3"/></label>}
- <label className="mt-4 block text-sm">Correo<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} className="mt-2 w-full rounded-lg border border-white/15 bg-black/20 p-3"/></label>
- <label className="mt-4 block text-sm">Contraseña<input required minLength={8} type="password" value={password} onChange={e=>setPassword(e.target.value)} className="mt-2 w-full rounded-lg border border-white/15 bg-black/20 p-3"/></label>
+ return <main className="app-bg grid min-h-screen place-items-center px-4 text-white"><form onSubmit={submit} className="w-full max-w-md panel-gold rounded-3xl p-7">
+ <Link href="/" className="text-sm text-[#f6b93b]">← Volver a RifasGrau</Link><h1 className="mt-5 font-display text-5xl font-extrabold">{mode==="in"?"Iniciar sesión":"Crear cuenta"}</h1><p className="mt-2 text-sm text-[#b9a998]">Accede para reservar números y consultar tus comprobantes.</p>
+ <div className="mt-6 flex rounded-xl bg-black/20 p-1"><button type="button" onClick={()=>setMode("in")} className={`flex-1 rounded-lg py-2 text-sm ${mode==="in"?"bg-[#f6b93b] font-bold text-[#1a0c03]":""}`}>Entrar</button><button type="button" onClick={()=>setMode("up")} className={`flex-1 rounded-lg py-2 text-sm ${mode==="up"?"bg-[#f6b93b] font-bold text-[#1a0c03]":""}`}>Registrarme</button></div>
+ {mode==="up"&&<label className="mt-4 block text-sm">Nombre<input required value={name} onChange={e=>setName(e.target.value)} className="field mt-2"/></label>}
+ <label className="mt-4 block text-sm">Correo<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} className="field mt-2"/></label>
+ <label className="mt-4 block text-sm">Contraseña<input required minLength={8} type="password" value={password} onChange={e=>setPassword(e.target.value)} className="field mt-2"/></label>
  <button disabled={busy} className="mt-6 w-full btn btn-primary w-full py-3">{busy?"Un momento…":mode==="in"?"Entrar":"Crear cuenta"}</button>
- {message&&<p className="mt-4 rounded-lg bg-white/5 p-3 text-sm text-slate-200">{message}</p>}
+ {message&&<p className="mt-4 rounded-lg bg-white/5 p-3 text-sm text-[#fff3dc]">{message}</p>}
  </form></main>
 }
