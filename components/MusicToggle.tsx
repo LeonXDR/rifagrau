@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 
 // Melodía original generada con Web Audio (sin archivos, sin derechos de autor).
 const BPM = 104;
@@ -56,21 +57,50 @@ function createEngine(): Engine | null {
 
 export default function MusicToggle() {
   const [muted, setMuted] = useState(false);
+  const [mode, setMode] = useState<"default" | "custom" | "off">("default");
   const mutedRef = useRef(false);
+  const modeRef = useRef<"default" | "custom" | "off">("default");
+  const urlRef = useRef("");
+  const wantRef = useRef(false); // ya hubo un toque del usuario
   const eng = useRef<Engine | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
 
+  function started() { return !!(eng.current || audio.current); }
   function start() {
+    wantRef.current = true;
+    if (modeRef.current === "off") return;
+    if (modeRef.current === "custom" && urlRef.current) {
+      if (!audio.current) { const a = new Audio(urlRef.current); a.loop = true; a.volume = 0.5; audio.current = a; }
+      void audio.current.play().catch(() => {});
+      return;
+    }
     if (!eng.current) eng.current = createEngine();
     else void eng.current.ctx.resume();
+  }
+  function stop() {
+    audio.current?.pause();
+    void eng.current?.ctx.suspend();
   }
 
   useEffect(() => {
     let m = false;
     try { m = localStorage.getItem("rg-muted") === "1"; } catch {}
     mutedRef.current = m; setMuted(m);
+    // Música elegida por el administrador (si la hay)
+    const sb = createClient();
+    if (sb) {
+      sb.from("site_settings").select("key,value").in("key", ["music_url", "music_mode"]).then(({ data }) => {
+        const v: Record<string, string> = {};
+        (data || []).forEach((r: any) => { v[r.key] = r.value; });
+        const md = (v.music_mode === "custom" && v.music_url) ? "custom" : v.music_mode === "off" ? "off" : "default";
+        modeRef.current = md; urlRef.current = v.music_url || ""; setMode(md);
+        if (wantRef.current && !mutedRef.current) start();
+      });
+    }
     // Los navegadores exigen un toque del usuario antes de reproducir audio.
     const kick = (e: Event) => {
       if ((e.target as HTMLElement | null)?.closest?.("[data-music-btn]")) return;
+      wantRef.current = true;
       if (!mutedRef.current) start();
     };
     window.addEventListener("pointerdown", kick, { once: true });
@@ -79,17 +109,19 @@ export default function MusicToggle() {
       window.removeEventListener("pointerdown", kick);
       window.removeEventListener("keydown", kick);
       if (eng.current) { clearInterval(eng.current.timer); void eng.current.ctx.close(); eng.current = null; }
+      if (audio.current) { audio.current.pause(); audio.current = null; }
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggle() {
-    if (!eng.current && !mutedRef.current) { start(); return; }
+    if (!started() && !mutedRef.current) { start(); return; }
     const next = !mutedRef.current;
     mutedRef.current = next; setMuted(next);
     try { localStorage.setItem("rg-muted", next ? "1" : "0"); } catch {}
-    if (next) void eng.current?.ctx.suspend(); else start();
+    if (next) stop(); else start();
   }
 
+  if (mode === "off") return null;
   return (
     <button data-music-btn onClick={toggle} aria-label={muted ? "Activar música" : "Silenciar música"} title={muted ? "Activar música" : "Silenciar música"}
       className="glass fixed bottom-24 left-4 z-50 flex items-center gap-2 rounded-full px-4 py-3 text-sm font-bold text-white shadow-lg">

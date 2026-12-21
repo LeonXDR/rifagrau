@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
-type Tab = "rifas" | "pagos" | "metodos";
+type Tab = "rifas" | "pagos" | "metodos" | "musica";
 const emptyMethod = { country_name: "", country_code: "", name: "", currency: "USD", account_holder: "", instructions: "", details: "", is_active: false };
 
 function detailsToObject(text: string) {
@@ -36,6 +36,7 @@ export default function Admin() {
   const [price, setPrice] = useState("1"); const [currency, setCurrency] = useState("USD"); const [capacity, setCapacity] = useState("100");
   const [image, setImage] = useState<File | null>(null);
   const [drawAt, setDrawAt] = useState("");
+  const [music, setMusic] = useState<{ url: string; name: string; mode: string }>({ url: "", name: "", mode: "default" });
   const preview = useMemo(() => (image ? URL.createObjectURL(image) : ""), [image]);
 
   // formulario de método de pago
@@ -61,6 +62,9 @@ export default function Admin() {
       if (data?.signedUrl) urls[ord.id] = data.signedUrl;
     }));
     setProofUrls(urls);
+    const { data: st } = await s.from("site_settings").select("key,value");
+    const sv: Record<string, string> = {}; (st || []).forEach((x: any) => { sv[x.key] = x.value; });
+    setMusic({ url: sv.music_url || "", name: sv.music_name || "", mode: sv.music_mode || "default" });
     setMessage("");
   }
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -135,6 +139,30 @@ export default function Admin() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  async function saveSettings(rows: { key: string; value: string }[]) {
+    if (!s) return false;
+    const { error } = await s.from("site_settings").upsert(rows.map((r) => ({ ...r, updated_at: new Date().toISOString() })));
+    if (error) { setMessage(error.message); return false; }
+    return true;
+  }
+  async function uploadMusic(file?: File) {
+    if (!s || !file) return;
+    if (!file.type.startsWith("audio/") || file.size > 15 * 1024 * 1024) { setMessage("Usa un archivo de audio (MP3, OGG, WAV o M4A) de máximo 15 MB."); return; }
+    setBusy(true); setMessage("Subiendo música…");
+    const path = `music-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const { error } = await s.storage.from("site-audio").upload(path, file, { contentType: file.type, upsert: false });
+    if (error) { setBusy(false); setMessage(error.message); return; }
+    const url = s.storage.from("site-audio").getPublicUrl(path).data.publicUrl;
+    const ok = await saveSettings([{ key: "music_url", value: url }, { key: "music_name", value: file.name }, { key: "music_mode", value: "custom" }]);
+    setBusy(false);
+    if (ok) { setMessage("Música actualizada. Los visitantes la oirán al recargar la página."); void load(); }
+  }
+  async function setMusicMode(mode: "default" | "off") {
+    setBusy(true);
+    const ok = await saveSettings([{ key: "music_mode", value: mode }]);
+    setBusy(false);
+    if (ok) { setMessage(mode === "off" ? "Música desactivada para todos." : "Se usará la melodía por defecto."); void load(); }
+  }
   const shownOrders = orders.filter((o) => filter === "all" || o.status === "pending");
   const pendingCount = orders.filter((o) => o.status === "pending").length;
 
@@ -153,6 +181,7 @@ export default function Admin() {
             <button onClick={() => setTab("rifas")} className={`tab ${tab === "rifas" ? "tab-on" : ""}`}>🎟️ Rifas ({raffles.length})</button>
             <button onClick={() => setTab("pagos")} className={`tab ${tab === "pagos" ? "tab-on" : ""}`}>🧾 Comprobantes{pendingCount ? ` (${pendingCount})` : ""}</button>
             <button onClick={() => setTab("metodos")} className={`tab ${tab === "metodos" ? "tab-on" : ""}`}>💳 Métodos de pago ({methods.length})</button>
+            <button onClick={() => setTab("musica")} className={`tab ${tab === "musica" ? "tab-on" : ""}`}>🎵 Música</button>
           </div>
 
           {tab === "rifas" && <>
@@ -222,6 +251,20 @@ export default function Admin() {
               {!shownOrders.length && <p className="text-sm text-slate-400">No hay comprobantes {filter === "pending" ? "pendientes" : "todavía"}.</p>}
             </div>
           </>}
+
+          {tab === "musica" && <section className="glass mt-6 rounded-3xl p-5">
+            <h2 className="text-lg font-black">Música de fondo</h2>
+            <p className="mt-1 text-sm text-slate-400">Estado actual: <b className="text-white">{music.mode === "custom" ? `Tu archivo (${music.name || "audio"})` : music.mode === "off" ? "Desactivada para todos" : "Melodía por defecto"}</b></p>
+            {music.mode === "custom" && music.url && <audio controls loop src={music.url} className="mt-4 w-full" />}
+            <label className="mt-5 block text-sm font-bold text-slate-200">Subir una canción nueva (MP3, OGG, WAV o M4A, máx. 15 MB)
+              <input type="file" accept="audio/*" disabled={busy} onChange={(e) => void uploadMusic(e.target.files?.[0])} className="mt-2 block w-full text-sm text-slate-300 file:mr-3 file:rounded-full file:border-0 file:bg-violet-500/30 file:px-4 file:py-2 file:text-violet-100" />
+            </label>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <button disabled={busy} onClick={() => void setMusicMode("default")} className="btn btn-ghost">Usar melodía por defecto</button>
+              <button disabled={busy} onClick={() => void setMusicMode("off")} className="btn btn-bad">Quitar música para todos</button>
+            </div>
+            <p className="mt-4 text-xs text-slate-500">Sube solo música que tengas derecho a usar (propia, con licencia o libre de derechos). Los visitantes siempre tienen el botón de silenciar.</p>
+          </section>}
 
           {tab === "metodos" && <>
             <form onSubmit={saveMethod} className="glass mt-6 grid gap-3 rounded-3xl p-5 sm:grid-cols-2">
